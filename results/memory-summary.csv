@@ -1,0 +1,4 @@
+date,runtime,cms,webserver,database,baseline_mib,average_used_mib,additional_mib,pod_memory_mib,qemu_rss_mib,qemu_pss_mib,swap_mib,status
+2026-12-02,standard,wordpress,apache,mariadb,1272.50,1379.33,106.83,145,NA,NA,0,preliminary
+2026-12-02,kata,wordpress,apache,mariadb,1268.33,1685.33,417.00,120,459.83,NA,0,preliminary
+2026-12-02,vm,drupal,nginx,mysql,1286.00,2718.33,1432.33,NA,1441.79,1436.21,0,reference
