@@ -18,3 +18,7 @@ jobs:
 
       - name: Build placeholder image
         run: docker build -t "$IMAGE_NAME" ./placeholder-ci
+
+      - name: Trivy scan for placeholder image
+        timeout-minutes: 10
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.1 image --severity HIGH,CRITICAL "$IMAGE_NAME"
