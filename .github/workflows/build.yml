@@ -13,5 +13,5 @@ jobs:
       - name: Check out code
         uses: actions/checkout@v4
 
-      - name: Placeholder build step
-        run: echo "Build job skeleton - Docker build and Trivy scan come next"
+      - name: Build placeholder image
+        run: docker build -t g03-placeholder:ci ./placeholder-ci
