@@ -24,3 +24,7 @@ jobs:
       - name: Trivy scan for placeholder image
         timeout-minutes: 10
         run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$HOME/.cache/trivy:/root/.cache/trivy" "aquasec/trivy:$TRIVY_VERSION" image --scanners vuln --severity HIGH,CRITICAL "$IMAGE_NAME"
+
+      - name: Trivy gate (fail on fixable HIGH/CRITICAL)
+        timeout-minutes: 10
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$HOME/.cache/trivy:/root/.cache/trivy" -v "$PWD:/src:ro" "aquasec/trivy:$TRIVY_VERSION" image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --ignorefile /src/.trivyignore "$IMAGE_NAME"

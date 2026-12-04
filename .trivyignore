@@ -1,0 +1,20 @@
+# .trivyignore
+
+# Purpose : CVEs which are listed here are skipped by Trivy during image scans.
+
+# Can use only after team review .
+
+# Rules we will follow:
+
+# 1. Every CVE must have a comment above their explaining why and who approved it.
+
+# 2. Every CVE must have an (exp:) date, so after expiry Trivy reports it again
+
+# and we can re review. Default suggested: 90 days from the date added.
+
+# 3. Never add a CVE just to silence noise, ONLY accept with reason.
+
+# Currently no CVEs are suppressed. Entries will be added when Vaibhav's real
+
+# CMS Dockerfile is integrated and the team reviews each finding together.
+
