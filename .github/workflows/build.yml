@@ -8,6 +8,8 @@ on:
 
 env:
   IMAGE_NAME: g03-placeholder:ci
+  BUILD_CONTEXT: placeholder-ci
+  TRIVY_VERSION: "0.58.1"
 
 jobs:
   build:
@@ -17,8 +19,8 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Build placeholder image
-        run: docker build -t "$IMAGE_NAME" ./placeholder-ci
+        run: docker build -t "$IMAGE_NAME" "$BUILD_CONTEXT"
 
       - name: Trivy scan for placeholder image
         timeout-minutes: 10
-        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.1 image --severity HIGH,CRITICAL "$IMAGE_NAME"
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "aquasec/trivy:$TRIVY_VERSION" image --severity HIGH,CRITICAL "$IMAGE_NAME"
