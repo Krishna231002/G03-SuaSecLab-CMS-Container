@@ -65,3 +65,24 @@ RUN --mount=type=bind,from=vm_packages,target=/packages \
     /packages/liblua5.1-0_5.1.5-9_amd64.deb \
     /packages/libyajl2_2.1.0-3+deb12u2_amd64.deb && \
     rm -rf /var/lib/apt/lists/*
+
+## Apache configuration files
+#  Reference: CMS_OUTPUT_DIR/install_script.sh (line no. 31 and 34)
+#  Docker: Copy config files into the image
+COPY wp.conf /etc/apache2/sites-available/wp.conf
+COPY wp-tls.conf /etc/apache2/sites-available/wp-tls.conf
+COPY servername.conf /etc/apache2/conf-available/servername.conf
+
+## Enable Apache module
+#  Reference: CMS_OUTTput_DIR/install_script.sh (line no. 9)
+RUN a2enmod rewrite ssl security2
+
+## Enable Apache virtual hosts
+#  Reference: CMS_OUTPUT_DIR/install_script.sh (lines no. 32 and 35)
+#  Docker: Disable the defaultt Apache website
+RUN a2dissite 000-default.conf && \
+    a2ensite wp-tls.conf && \
+    a2ensite wp.conf
+
+## Enable Apache server name
+RUN a2enconf servername
