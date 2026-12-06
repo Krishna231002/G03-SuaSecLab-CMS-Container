@@ -64,6 +64,34 @@ trap 'exit 0' TERM INT
 #  Reference: CMS_OUTPUT_DIR/install_script.sh (line no. 19)
 install -d -o mysql -g mysql -m 0755 /run/mysqld
 
+## MariaDB data directory initialization
+# Refenerce: CMS VM /usr/bin/mariadb-install-db
+# Docker: initialize empty persistent storage
+
+DB_PATH=/var/lib/mysql
+DB_CONTENTS=$(find "$DB_PATH" -mindepth 1 -maxdepth 1 -print -quit)
+
+# check existing Data base storage
+if [ -d "$DB_PATH/mysql" ]; then
+    echo "G03 Existing mariaDB data found."
+
+# Initialize fresh database storage
+elif [ -z "$DB_CONTENTS" ]; then
+    echo "G03 preparing mariaDB data directory..."
+
+    install -d -o mysql -g mysql -m 0750 "$DB_PATH"
+
+    mariadb-install-db \
+        --user=mysql \
+        --datadir="$DB_PATH" \
+        --auth-root-authentication-method=socket \
+        --skip-test-db
+
+else
+    echo "G03 Incompelete MariaDB data directory."
+    exit 1
+fi
+
 
 /usr/sbin/mariadbd --user=mysql &
 MARIADB_PID=$!
@@ -114,6 +142,30 @@ mariadb -u root <<EOF
 CREATE USER IF NOT EXISTS 'wp'@'localhost' IDENTIFIED  BY '$DB_PASS';
 GRANT ALL PRIVILEGES ON wp.* TO 'wp'@'localhost';
 EOF
+
+## wordpress storage preparation
+#  Reference: CMS_OUTPUT_DIR/install_script.sh (lines 41, 47 and 49)
+# Docker: initialize empty persistent storage
+WP_TEMPLATE=/usr/local/share/g03-wordpress
+WP_CONTENTS=$(find "$WP_PATH" -mindepth 1 -maxdepth 1 -print -quit)
+
+if [ -f "$WP_PATH/wp-load.php" ] &&
+   [ -d "$WP_PATH/wp-admin" ] &&
+   [ -d "$WP_PATH/wp-includes" ]; then
+
+   echo "G03 existing Wordpress files found."
+
+elif [ -z "$WP_CONTENTS" ]; then
+    echo "G03 preparing wordpress files..."
+
+    install -d -o wordpress -g wordpress -m 0755 "$WP_PATH"
+
+    runuser -u wordpress -- cp -R "$WP_TEMPLATE/." "$WP_PATH/"
+
+else
+    echo "G03 Incomplete wordpress directory."
+    exit 1
+fi
 
 ## Wordpress config
 #  Reference: CMS_OUTPUT_DIR/install_script.sh (line no. 56)

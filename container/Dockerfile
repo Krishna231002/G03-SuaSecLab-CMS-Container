@@ -38,19 +38,20 @@ RUN wget -O /usr/bin/wp https://github.com/wp-cli/wp-cli/releases/download/v2.12
     chmod +x /usr/bin/wp
 
 ## Wordpress user and Directory
-#  Reference: CMS_OUTPUT_DIR/install_script.sh (line no. 46)
-#  Docker: Fixed UID and GID
+#  Reference: CMS_OUTPUT_DIR/install_script.sh (line no. 41 n 46)
+#  Docker: Fixed UID and GID and separate template directory
 RUN groupadd -g 1001 wordpress && \
     useradd -m -u 1001 -g 1001 -s /bin/bash wordpress && \
-    mkdir -p /srv/wp && \
-    chown -R wordpress:wordpress /srv/wp
+    mkdir -p /srv/wp /usr/local/share/g03-wordpress && \
+    chown wordpress:wordpress /srv/wp /usr/local/share/g03-wordpress
 
 ## Wordpress Instalations and Verifying checksums
 #  Reference: CMS_OUTPUT_DIR/install_script.sh (line no. 49)
 RUN curl -fL https://wordpress.org/wordpress-7.1.4.tar.gz -o /tmp/wordpress-7.1.4.tar.gz && \
     echo "881e53a4681ff2cd911651b11cccdede5ae477ddf0765af5d6a1a8b219a1d835 /tmp/wordpress-7.1.4.tar.gz" | sha256sum -c - && \
-    sudo -u wordpress tar -xzf /tmp/wordpress-7.1.4.tar.gz --strip-components=1 -C /srv/wp && \
-    sudo -u wordpress wp core verify-checksums --path=/srv/wp --version=7.1.4 --locale=en_US && \
+    sudo -u wordpress tar -xzf /tmp/wordpress-7.1.4.tar.gz --strip-components=1 -C /usr/local/share/g03-wordpress && \
+    sudo -u wordpress wp core verify-checksums --path=/usr/local/share/g03-wordpress --version=7.1.4 --locale=en_US && \
+    chown -R root:root /usr/local/share/g03-wordpress && \
     rm -f /tmp/wordpress-7.1.4.tar.gz
 
 ## Install ModSecurity
