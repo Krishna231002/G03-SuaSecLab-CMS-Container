@@ -170,8 +170,14 @@ fi
 #  Docker: Runtime certificate generation
 CERT_NAME="$CMS_HOSTNAME"
 DAYS_VALID=365
-TLS_CERT=/etc/ssl/certs/g03-cms.crt
-TLS_KEY=/etc/ssl/private/g03-cms.key
+TLS_DIR=/srv/certs
+TLS_CERT="$TLS_DIR/cert.pem"
+TLS_KEY="$TLS_DIR/key.pem"
+
+# Refenrence: CMS vm /srv/certs
+# Docker: Dedicated persistent TLS directory
+install -d -o root -g root -m 0700 "$TLS_DIR"
+
 
 # Create certificate and private key
 if [ ! -e "$TLS_CERT" ] && [ ! -e "$TLS_KEY" ]; then
