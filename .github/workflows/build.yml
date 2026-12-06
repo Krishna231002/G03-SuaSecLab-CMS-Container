@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main]
 
+env:
+  IMAGE_NAME: g03-placeholder:ci
+  BUILD_CONTEXT: placeholder-ci
+  TRIVY_VERSION: "0.58.1"
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -13,5 +18,13 @@ jobs:
       - name: Check out code
         uses: actions/checkout@v4
 
-      - name: Placeholder build step
-        run: echo "Build job skeleton - Docker build and Trivy scan come next"
+      - name: Build placeholder image
+        run: docker build -t "$IMAGE_NAME" "$BUILD_CONTEXT"
+
+      - name: Trivy scan for placeholder image
+        timeout-minutes: 10
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$HOME/.cache/trivy:/root/.cache/trivy" "aquasec/trivy:$TRIVY_VERSION" image --scanners vuln --severity HIGH,CRITICAL "$IMAGE_NAME"
+
+      - name: Trivy gate (fail on fixable HIGH/CRITICAL)
+        timeout-minutes: 10
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$HOME/.cache/trivy:/root/.cache/trivy" -v "$PWD:/src:ro" "aquasec/trivy:$TRIVY_VERSION" image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --ignorefile /src/.trivyignore "$IMAGE_NAME"
