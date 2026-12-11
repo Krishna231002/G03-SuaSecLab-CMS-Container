@@ -10,10 +10,13 @@ FROM debian:12-slim
 RUN --mount=type=bind,from=vm_packages,target=/packages \
     apt-get update && \
     apt-get install -y /packages/apache2*.deb /packages/php*.deb /packages/libapache2-mod-php*.deb && \
+    rm -f /etc/ssl/private/ssl-cert-snakeoil.key \
+          /etc/ssl/certs/ssl-cert-snakeoil.pem && \
     rm -rf /var/lib/apt/lists/*
 
 ## Install MariaDB
 #  Reference: CMS_OUTPUT_DIR/install_script.sh (line no. 19)
+# Docker: Install mariadb with default loopback config
 RUN --mount=type=bind,from=vm_packages,target=/packages \
     apt-get update && \
     apt-get install -y /packages/mariadb*.deb /packages/libmariadb*.deb /packages/mysql-common*.deb /packages/galera*.deb && \
@@ -67,12 +70,80 @@ RUN --mount=type=bind,from=vm_packages,target=/packages \
     /packages/libyajl2_2.1.0-3+deb12u2_amd64.deb && \
     rm -rf /var/lib/apt/lists/*
 
+## Install postfix, dovecot and SASL
+# Reference: CMS_OUTPUT_DIR/install_script.sh (lines no. 129, 130 and 164)
+# Docker: Install verified local Debain packages
+RUN --mount=type=bind,from=vm_packages,target=/packages \
+    --network=none \
+    DEBIAN_FRONTEND=noninteractive \
+    apt-get install -y --no-install-recommends \
+    /packages/postfix*.deb \
+    /packages/dovecot*.deb \
+    /packages/cpio_*.deb \
+    /packages/libapparmor1_*.deb \
+    /packages/libexttextcat*.deb \
+    /packages/liblua5.4-0_*.deb \
+    /packages/libstemmer0d_*.deb \
+    /packages/libunwind8_*.deb \
+    /packages/sasl2-bin_2.1.28+dfsg-10+deb12u1_amd64.deb \
+    /packages/db-util_5.3.2_all.deb \
+    /packages/db5.3-util_5.3.28+dfsg2-1_amd64.deb && \
+    rm -f /etc/dovecot/private/dovecot.key \
+          /etc/dovecot/private/dovecot.pem \
+          /etc/ssl/private/ssl-cert-snakeoil.key \
+          /etc/ssl/certs/ssl-cert-snakeoil.pem && \
+    rm -rf /var/lib/apt/lists/*
+
+## postfix SASL group membership
+# reference: CMS VM /etc/init.d/saslauthd (line no. 151)
+# Docker: allow postfix acess to the SASL socket
+RUN usermod -aG sasl postfix
+
 ## Apache configuration files
 #  Reference: CMS_OUTPUT_DIR/install_script.sh (line no. 31 and 34)
 #  Docker: Copy config files into the image
 COPY wp.conf /etc/apache2/sites-available/wp.conf
 COPY wp-tls.conf /etc/apache2/sites-available/wp-tls.conf
 COPY servername.conf /etc/apache2/conf-available/servername.conf
+
+## mail config files
+# Reference: CMS VM /etc/mailname
+# Reference: CMS VM /etc/postfix/sasl/smtpd.conf
+# Reference: CMS VM /etc/postfix/main.cf
+# reference: CMS VM /etc/dovecot/dovecot.conf
+# docker: copy mail congif files into image
+COPY mailname /etc/mailname
+COPY smtpd.conf /etc/postfix/sasl/smtpd.conf
+COPY postfix-main.conf /usr/local/share/g03-postfix/main.conf
+COPY dovecot-local.conf /etc/dovecot/local.conf
+
+## remove obsolete dovecot tls reference
+# Reference: CMS VM /etc/dovecot/conf.d/10-ssl.conf (lines no. 12 and 13)
+# Docker: use runtime TLS paths defined in local.conf
+RUN sed -i \
+    -e 's/^ssl_cert = /#ssl_cert = /' \
+    -e 's/^ssl_key = /#ssl_key = /' \
+    /etc/dovecot/conf.d/10-ssl.conf
+
+## apply postfic configs
+# reference: CMS_OUTPUT_DIR/install_script.sh (lines no. 142 to 159, 186 to 188)
+# Docker: Apply G03 settings while preserving package config
+RUN set -e; \
+    while IFS= read -r setting; do \
+        case "$setting" in \
+            ''|\#*) continue ;; \
+        esac; \
+        postconf -e "$setting"; \
+    done < /usr/local/share/g03-postfix/main.conf
+
+## Enable postfix submission service
+# Reference: CMS_OUTPUT_DIR/install_script.sh (line no. 190)
+# Reference: CMS VM /etc/postfix/master.cf
+RUN postconf -M 'submission/inet=submission inet n - y - - smtpd' && \
+    postconf -P 'submission/inet/smtpd_tls_security_level=encrypt' && \
+    postconf -P 'submission/inet/smtpd_tls_auth_only=yes' && \
+    postconf -P 'submission/inet/smtpd_sasl_auth_enable=yes' && \
+    postconf -P 'submission/inet/smtpd_recipient_restrictions=permit_sasl_authenticated,reject'
 
 ## Enable Apache module
 #  Reference: CMS_OUTTput_DIR/install_script.sh (line no. 9)

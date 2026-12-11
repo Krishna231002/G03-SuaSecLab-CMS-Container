@@ -14,11 +14,45 @@ WP_EMAIL=admin@vaibhav.test
 ## Services process variable
 MARIADB_PID=""
 APACHE_PID=""
+SASLAUTHD_PID=""
+DOVECOT_PID=""
+POSTFIX_PID=""
+
+## SASL runtime config
+# Reference: CMS_OUTPUT_DIR/install_script.sh (lines no. 177 to 180)
+# Reference: CMS VM /etc/init.d/saslauthd (line no. 211)
+# Docker: define runtime path before the service starts.
+SASL_RUN_DIR=/var/spool/postfix/var/run/saslauthd
+SASL_PID_FILE="$SASL_RUN_DIR/saslauthd.pid"
+
+## bounded process waiting
+# Reference: CMS VM /usr/lib/postfix/sbin/postfix-script (lines no. 196 to 201)
+# Docker: reusable bounded waiting for tracked child process
+
+wait_for_process_exit() {
+    WAIT_PID="$1"
+    WAIT_LIMIT="$2"
+    WAIT_ATTEMPTS=0
+
+    while kill -0 "$WAIT_PID" 2>/dev/null; do
+        if [ "$WAIT_ATTEMPTS" -ge "$WAIT_LIMIT" ]; then
+            return 1
+        fi
+
+        sleep 1
+        WAIT_ATTEMPTS=$((WAIT_ATTEMPTS + 1))
+    done
+
+    return 0
+}
 
 ## Service shutdown
 #  Reference: CMS VM /lib/systemd/system/mariadb.service
 #  REference: CMS VM /lib/systemd/system/apache2.service
-# Docker: Coorination service shutdown
+#  Reference: CMS VM /lib/systemd/system/postfix@.service (line no. 15)
+#  Reference: CMS VM /lib/systemd/system/dovecot.service (line no. 20)
+#  Reference: CMS VM /etc/init.d/saslauthd (lines no. 215 to 216)
+# Docker: Coorinate service shutdown
 shutdown_services() {
     EXIT_STATUS=$?
 
@@ -29,12 +63,129 @@ shutdown_services() {
 
     # Stop apache first
     if [ -n "$APACHE_PID" ]; then
-        if kill -0 "$APACHE_PID" 2>/dev/null; then
+         if kill -0 "$APACHE_PID" 2>/dev/null; then
             echo "G03 Stopping apache..."
             kill -WINCH "$APACHE_PID" 2>/dev/null  || true
         fi
+        # wait for apache process
+        # Reference: CMS VM /lib/systemd/system/apache2.service
+        # Docker: bounded wait for shutdown
+        if wait_for_process_exit "$APACHE_PID" 90; then
+            wait "$APACHE_PID" || EXIT_STATUS=1
+        else
+            echo "G03 Apache shutdown timeout."
+            EXIT_STATUS=1
+        fi
+    fi
 
-        wait "$APACHE_PID" || EXIT_STATUS=1
+    # stop postfix
+    if [ -n "$POSTFIX_PID" ]; then
+        POSTFIX_STOPPED=0
+        POSTFIX_STATUS=0
+
+        # Reference:CMS VM /usr/lib/postfix/sbin/postfix-script
+        # Shutdown: lines no. 188 to 205
+        # status: lines no. 245 to 253
+        # Docker: bounded command execute
+
+        timeout --kill-after=5s 10s postfix status \
+            >/dev/null 2>&1 || POSTFIX_STATUS=$?
+
+        case "$POSTFIX_STATUS" in
+            0)
+                echo "G03 stopping postfix..."
+
+                if timeout --kill-after=5s 10s postfix stop; then
+                    POSTFIX_STOPPED=1
+                else
+                    echo "G03 Postfix stop command failed."
+                    EXIT_STATUS=1
+                fi
+                ;;
+            1)
+                echo "G03 Postfix is not running."
+                ;;
+            *)
+                echo "G03 postfix status command failed."
+                EXIT_STATUS=1
+                ;;
+        esac
+
+        # wait for postfix process
+        # Reference: CMS VM /usr/lib/postfix/sbin/postfix-script (lines no. 196 to 201)
+        #docker: reuse bounded process wait
+        if wait_for_process_exit "$POSTFIX_PID" 5; then
+            POSTFIX_EXIT_STATUS=0
+            wait "$POSTFIX_PID" || POSTFIX_EXIT_STATUS=$?
+
+            if [ "$POSTFIX_EXIT_STATUS" -ne 0 ]; then
+                if [ "$POSTFIX_STOPPED" -ne 1 ] || [ "$POSTFIX_EXIT_STATUS" -ne 143 ]; then
+                    EXIT_STATUS=1
+                fi
+            fi
+        else
+            echo "G03 postfix shutdown timeout."
+            EXIT_STATUS=1
+        fi
+        # Final postfix shutdown verify
+        # Reference: CMS VM /usr/lib/postfix/sbin/postfix-script (lines no. 245 to 253)
+        # Docker: verify service after shutdown
+
+        POSTFIX_STATUS=0
+
+        timeout --kill-after=5s 10s postfix status \
+            >/dev/null 2>&1 || POSTFIX_STATUS=$?
+
+        case "$POSTFIX_STATUS" in
+            1)
+                echo "G03 postfix reports stopped."
+                ;;
+            0)
+                echo "G03 postfix is still running."
+                EXIT_STATUS=1
+                ;;
+            *)
+                echo "G03 postfix shutdown verification failed."
+                EXIT_STATUS=1
+                ;;
+        esac
+    fi
+
+    # stop dovecot
+    if [ -n "$DOVECOT_PID" ]; then
+        if kill -0 "$DOVECOT_PID" 2>/dev/null; then
+            echo "G03 Stopping dovecot..."
+
+            timeout --kill-after=5s 30s /usr/bin/doveadm stop || EXIT_STATUS=1
+        fi
+
+        # wait for dovecot process
+        # Reference: CMS VM /etc/init.d/dovecot (lines no. 107 to 114)
+        # Reference: CMS VM /usr/lib/postfix/sbin/postfix-script (lines no. 196 to 201)
+        # Docker: reuse bounded process waiting helper
+        if wait_for_process_exit "$DOVECOT_PID" 5; then
+
+            wait "$DOVECOT_PID" || EXIT_STATUS=1
+        else
+            echo "G03 Dovecot shutdown timeout."
+            EXIT_STATUS=1
+        fi
+    fi
+    # Stop sasl
+    # reference: CMS VM /etc/init.d/saslauthd (lines no. 215 to 216)
+    # docker: shutdown and detect missing PID file
+    if [ -f "$SASL_PID_FILE" ]; then
+        echo "G03 stopping SASL authentication daemon..."
+
+        start-stop-daemon --stop --quiet --oknodo \
+            --retry=TERM/30/KILL/5 \
+            --pidfile "$SASL_PID_FILE" \
+            --exec /usr/sbin/saslauthd || EXIT_STATUS=1
+    elif [ -n "$SASLAUTHD_PID" ]; then
+        if kill -0 "$SASLAUTHD_PID" 2>/dev/null; then
+            echo "G03 SASL PID file is missing."
+            EXIT_STATUS=1
+        fi
     fi
 
     # Stop MariaDB
@@ -43,8 +194,15 @@ shutdown_services() {
             echo "G03 Stopping MariaDB..."
             kill -TERM "$MARIADB_PID" 2>/dev/null || true
         fi
-
-        wait "$MARIADB_PID" || EXIT_STATUS=1
+        # Wait for mariadb process
+        # Reference: CMS VM /lib/systemd/system/mariadb.service (line no. 132)
+        # Docker: bounded wait for database shutdown
+        if wait_for_process_exit "$MARIADB_PID" 900; then
+            wait "$MARIADB_PID" || EXIT_STATUS=1
+        else
+            echo "G03 MariaDB shutdown timeout."
+            EXIT_STATUS=1
+        fi
     fi
 
     echo "G03 Service shutdown finished."
@@ -257,6 +415,162 @@ else
     exit 1
 fi
 
+## SASL runtime directory initialization
+# Reference: CMS_OUTPUT_DIR/install_script.sh (lines no. 177 to 180)
+# reference: CMS VM /etc/init.d/saslauthd (lines no. 153 and 346)
+
+install -d -o root -g sasl -m 0710 "$SASL_RUN_DIR"
+
+## SASL process initialization
+# reference: CMS_OUTPUT_DIR/install_script.sh (lines no. 173 to 184)
+# reference: cms vm /etc/init.d/saslauthd
+# docker: start sasl daemon using normal daemon mode
+echo "G03 Starting SASL authentication daemon..."
+
+/usr/sbin/saslauthd -a pam -c -n 5 -m "$SASL_RUN_DIR"
+
+## SASL PID file readiness verification
+# Reference: cms cm /etc/init.d/saslauthd
+# docke: wait for SASL PID file creation
+
+READY_ATTEMPTS=0
+
+until [ -s "$SASL_PID_FILE" ]; do
+    READY_ATTEMPTS=$((READY_ATTEMPTS + 1))
+
+    if [ "$READY_ATTEMPTS" -ge 30 ]; then
+        echo "G03 SASL PID file startup timeout..."
+        exit 1
+    fi
+
+    sleep 1
+
+done
+
+## SASL process tracking
+# reference: CMS VM /etc/init.d/saslauthd (line no. 123)
+# docker: track sasl daemon using its pid file
+SASLAUTHD_PID=$(cat "$SASL_PID_FILE")
+
+case "$SASLAUTHD_PID" in
+    ''|*[!0-9]*|0*|1)
+        echo "G03 invalid SASL process ID."
+        SASLAUTHD_PID=""
+        exit 1
+        ;;
+esac
+
+if ! kill -0 "$SASLAUTHD_PID" 2>/dev/null; then
+    echo "G03 SASL daemon is not running."
+    exit 1
+fi
+## SASL process identity verify
+# docker verify that pid belongs to the daemon
+
+if [ "$(readlink "/proc/$SASLAUTHD_PID/exe")" != "/usr/sbin/saslauthd" ]; then
+    echo "G03 SASL process identity verification failed."
+    SASLAUTHD_PID=""
+    exit 1
+fi
+
+## sasl socket verification
+READY_ATTEMPTS=0
+
+until [ -S "$SASL_RUN_DIR/mux" ]; do
+    if ! kill -0 "$SASLAUTHD_PID" 2>/dev/null; then
+        echo "G03 SASL process terminated..."
+        exit 1
+    fi
+
+    READY_ATTEMPTS=$((READY_ATTEMPTS + 1))
+
+    if [ "$READY_ATTEMPTS" -ge 30 ]; then
+        echo "G03 SASL socket startup timeout..."
+        exit 1
+    fi
+
+    sleep 1
+done
+
+echo "G03 SASL socket is ready."
+
+##dovecot process start
+# reference: cms vm /lib/systemd/system/dovecot.service (line no. 18)
+# Docker: Start dovecot in foreground mode and track ita process
+
+echo "G03 starting dovecot..."
+
+/usr/sbin/dovecot -F &
+DOVECOT_PID=$!
+
+## dovecot readines verification
+# Reference: CMS VM /lib/systemd/system/dovecot.service (line no. 17)
+# Reference: Existing mariadb readiness verification
+# Docker: replace systemd notification with master responsive.
+READY_ATTEMPTS=0
+
+until doveadm service status >/dev/null 2>&1; do
+    if ! kill -0 "$DOVECOT_PID" 2>/dev/null; then
+        echo "G03 Dovecot process terminated..."
+        exit 1
+    fi
+
+
+    READY_ATTEMPTS=$((READY_ATTEMPTS + 1))
+
+    if [ "$READY_ATTEMPTS" -ge 30 ]; then
+        echo "G03 dovecot startup timeout..."
+        exit 1
+    fi
+
+    sleep 1
+done
+
+echo "G03 dovecot is ready."
+
+## postfix pre-start config
+#reference: CMS VM /lib/systemd/system/postfix@.service (line no. 13)
+# reference: /usr/lib/postfix/configure-instance.sh (lines no. 95 to 148)
+# docker: chroot start
+
+echo "G03 config postfix chroot environment..."
+
+/usr/lib/postfix/configure-instance.sh -
+
+## postfix process start
+# reference: cms cm /lib/systemd/system/postfix@.service
+# Docker: start postfix in foreground mode and track its process
+
+echo "G03 starting postfix..."
+
+/usr/sbin/postfix start-fg &
+POSTFIX_PID=$!
+
+## postfix readiness verification
+# reference: cms vm /usr/lib/postfix/sbin/postfix-script (lines no. 245 to 253)
+# reference: mariadb verification
+# docker: verify postfix start up
+
+READY_ATTEMPTS=0
+
+until postfix status >/dev/null 2>&1; do
+    if ! kill -0 "$POSTFIX_PID" 2>/dev/null; then
+        echo "G03 postfix process terminated..."
+        exit 1
+    fi
+
+    READY_ATTEMPTS=$((READY_ATTEMPTS + 1))
+
+    if [ "$READY_ATTEMPTS" -ge 30 ]; then
+        echo "G03 potfix startup timeout..."
+        exit 1
+    fi
+
+    sleep 1
+done
+
+echo "G03 postfix is ready."
+
 ## Apache Config verification
 #  Docker: Validate config before apache startup
 echo "G03 Verifying apache configuration..."
@@ -285,13 +599,38 @@ APACHE_PID=$!
 
 ## Service process monitor
 # Reference: CMS vm systemd service lifecycle
-# Docker: monitor both service process
+# Reference: CMS vm /etc/init.d/saslauthd (lines no.315 to 332)
+# Docker: monitor all required CMS process
+
 echo "GO3 monitoring CMS services..."
 
-while kill -0 "$MARIADB_PID" 2>/dev/null &&
-      kill -0 "$APACHE_PID" 2>/dev/null; do
-      sleep 1
-done
+while true; do
+    if ! kill -0 "$MARIADB_PID" 2>/dev/null; then
+        echo "G03 mariadb process has terminated."
+        exit 1
+    fi
 
-echo "G03-A needed service has terminated."
-exit 1
+    if ! kill -0 "$APACHE_PID" 2>/dev/null; then
+        echo "G03 Apache process has terminated."
+        exit 1
+    fi
+
+    if ! kill -0 "$POSTFIX_PID" 2>/dev/null; then
+        echo "G03 postfix process has terminated."
+        exit 1
+    fi
+
+    if ! kill -0 "$DOVECOT_PID" 2>/dev/null; then
+        echo "G03-A Dovecot process has terminated."
+        exit 1
+    fi
+
+    if ! kill -0 "$SASLAUTHD_PID" 2>/dev/null ||
+        [ "$(readlink "/proc/$SASLAUTHD_PID/exe" 2>/dev/null)" != "/usr/sbin/saslauthd" ];
+then
+        echo "G03 SASL process is not running or identity verify failed."
+        exit 1
+    fi
+
+    sleep 1
+done
