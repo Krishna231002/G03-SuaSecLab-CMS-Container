@@ -25,10 +25,12 @@ RUN --mount=type=bind,from=vm_packages,target=/packages \
 ## Suppporting packages
 #  Reference: CMS_OUTPUT_DIR/install_script.sh (line no. 39)
 #  Docker: Selected support packages
-RUN apt-get update && \
+RUN --mount=type=bind,from=vm_packages,target=/packages \
+    apt-get update && \
     apt-get install -y \
     wget=1.21.3-1+deb12u1 \
     sudo=1.9.13p3-1+deb12u4 \
+    /packages/zip_3.0-13+deb12u1_amd64.deb \
     unzip=6.0-28+deb12u1 \
     curl=7.88.1-10+deb12u15 && \
     rm -rf /var/lib/apt/lists/*
