@@ -99,6 +99,27 @@ RUN --mount=type=bind,from=vm_packages,target=/packages \
 # Docker: allow postfix acess to the SASL socket
 RUN usermod -aG sasl postfix
 
+## install Cron
+# Reference: cms vm /var/lib/dpkg/status
+# Reference: cms vm /lib/systemd/system/cron.service
+# Docker: install verified local Debain packages for scheduled maintenance
+RUN --mount=type=bind,from=vm_packages,target=/packages \
+    --network=none \
+    DEBIAN_FRONTEND=noninteractive \
+    apt-get install -y --no-install-recommends \
+    /packages/cron_3.0pl1-162_amd64.deb \
+    /packages/cron-daemon-common_3.0pl1-162_all.deb && \
+    rm -rf /var/lib/apt/lists/*
+
+## Config Cron scheduled maintenance
+# Reference: CMS VM /etc/crontab
+# Reference: CMS VM /etc/cron.d/php
+# Reference: CMS VM /etc/cron.d/e2scrub_all
+# Docker: PHP session cleanup
+RUN sed -i '/^[0-9].*run-parts/s/^/# /' /etc/crontab && \
+    install -d -m 0755 /usr/local/share/g03-disabled-cron && \
+    mv /etc/cron.d/e2scrub_all /usr/local/share/g03-disabled-cron/
+
 ## Apache configuration files
 #  Reference: CMS_OUTPUT_DIR/install_script.sh (line no. 31 and 34)
 #  Docker: Copy config files into the image

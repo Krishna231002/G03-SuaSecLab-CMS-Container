@@ -17,6 +17,7 @@ APACHE_PID=""
 SASLAUTHD_PID=""
 DOVECOT_PID=""
 POSTFIX_PID=""
+CRON_PID=""
 
 ## SASL runtime config
 # Reference: CMS_OUTPUT_DIR/install_script.sh (lines no. 177 to 180)
@@ -24,6 +25,11 @@ POSTFIX_PID=""
 # Docker: define runtime path before the service starts.
 SASL_RUN_DIR=/var/spool/postfix/var/run/saslauthd
 SASL_PID_FILE="$SASL_RUN_DIR/saslauthd.pid"
+
+## Cron runtime config
+# Reference: CMS VM /etc/init.d/cron (line no. 23)
+# docker: Cron PID file
+CRON_PID_FILE=/var/run/crond.pid
 
 ## bounded process waiting
 # Reference: CMS VM /usr/lib/postfix/sbin/postfix-script (lines no. 196 to 201)
@@ -61,7 +67,61 @@ shutdown_services() {
 
     echo "G03 Shutting down services..."
 
-    # Stop apache first
+    # Stop Cron
+    # Reference: CMS vm /etc/init.d/cron (lines no. 71 to 75)
+    # Reference: Existing bounded process waiting helper
+    # Docker: stop cron before other cms services
+
+    if [ -n "$CRON_PID" ]; then
+        CRON_STOP_SENT=0
+
+        if kill -0 "$CRON_PID" 2>/dev/null; then
+            if [ "$(readlink "/proc/$CRON_PID/exe" 2>/dev/null || true)" = "/usr/sbin/cron" ]; then
+
+                echo "G03 Stopping cron..."
+
+                if kill -TERM "$CRON_PID" 2>/dev/null; then
+                    CRON_STOP_SENT=1
+                else
+                    EXIT_STATUS=1
+                fi
+            else
+                echo "G03 Cron process identity verification fail."
+                EXIT_STATUS=1
+            fi
+        fi
+
+        if wait_for_process_exit "$CRON_PID" 30; then
+            CRON_EXIT_STATUS=0
+            wait "$CRON_PID" || CRON_EXIT_STATUS=$?
+
+            case "$CRON_STOP_SENT:$CRON_EXIT_STATUS" in
+                1:0|1:143)
+                echo "G03 Cron process stopped"
+
+                # Reference: CMS VM /etc/init.d/cron (line no. 74)
+                # Docker: remove pid file that belongs to the stopped cron process
+                if [ -e "$CRON_PID_FILE" ]; then
+                    if [ "$(cat "$CRON_PID_FILE" 2>/dev/null || true)" = "$CRON_PID" ]; then
+                        rm -f "$CRON_PID_FILE" || EXIT_STATUS=1
+                    else
+                        echo "G03 Cron PID file verification failed."
+                        EXIT_STATUS=1
+                    fi
+                fi
+                ;;
+            *)
+                echo "G03 not expected cron shutdown."
+                EXIT_STATUS=1
+                ;;
+            esac
+        else
+            echo "G03 Cron shutdown timeout."
+            EXIT_STATUS=1
+        fi
+    fi
+
+    # Stop Apache
     if [ -n "$APACHE_PID" ]; then
          if kill -0 "$APACHE_PID" 2>/dev/null; then
             echo "G03 Stopping apache..."
@@ -597,6 +657,46 @@ echo "G03 Starting Apache..."
 
 APACHE_PID=$!
 
+## Cron process start
+# Reference: CMS VM /lib/systemd/system/cron.service
+# reference: CMS VM /etc/default/cron
+# docker: Start Cron
+echo "G03 Starting Cron..."
+
+/usr/sbin/cron -f &
+CRON_PID=$!
+
+## Cron startup verification
+# Reference: CMS VM /etc/init.d/cron (lines no. 22 to 23)
+# Reference: Existing SASL readiness verification
+# Docker: Verify the Cron process and pid file
+
+READY_ATTEMPTS=0
+
+while true; do
+    if ! kill -0 "$CRON_PID" 2>/dev/null; then
+        echo "G03 Cron process has terminated."
+        exit 1
+    fi
+
+    if [ "$(cat "$CRON_PID_FILE" 2>/dev/null || true)" = "$CRON_PID" ] &&
+        [ "$(readlink "/proc/$CRON_PID/exe" 2>/dev/null || true)" = "/usr/sbin/cron" ];
+then
+        break
+    fi
+
+    READY_ATTEMPTS=$((READY_ATTEMPTS + 1))
+
+    if [ "$READY_ATTEMPTS" -ge 30 ]; then
+        echo "G03 Cron startup verification timeout."
+        exit 1
+    fi
+
+    sleep 1
+done
+
+echo "G03 Cron startup verified."
+
 ## Service process monitor
 # Reference: CMS vm systemd service lifecycle
 # Reference: CMS vm /etc/init.d/saslauthd (lines no.315 to 332)
@@ -632,5 +732,16 @@ then
         exit 1
     fi
 
+    # Reference: CMS VM /lib/systemd/system/cron.service (line no. 11)
+    # Reference: Existing SASL process monitor
+    # Docker: Detect unexpected Cron termination
+
+    if ! kill -0 "$CRON_PID" 2>/dev/null ||
+        [ "$(readlink "/proc/$CRON_PID/exe" 2>/dev/null || true)" != "/usr/sbin/cron" ];
+
+then
+        echo "G03 Cron process is not running or identity verification failed."
+        exit 1
+    fi
     sleep 1
 done
