@@ -63,3 +63,10 @@ desktop.ini
 # Logs / temp
 *.log
 tmp/
+configuration.json
+flags.txt
+config/
+spec/
+vm_packages/
+ctf-secrets/
+*.deb

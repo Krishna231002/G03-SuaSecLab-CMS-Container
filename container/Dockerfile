@@ -182,6 +182,13 @@ RUN a2dissite 000-default.conf && \
 ## Enable Apache server name
 RUN a2enconf servername
 
+## G03 CTF
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends jq && \
+    rm -rf /var/lib/apt/lists/*
+
+EXPOSE 80 443 25 143 587 993
+
 ##CMS Container start
 # Reference: CMS VM /etc/systemd/system/multi-user.target.wants
 # Docker: Replace systemd service startup with container entrypoint

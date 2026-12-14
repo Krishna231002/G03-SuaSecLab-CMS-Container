@@ -697,6 +697,78 @@ done
 
 echo "G03 Cron startup verified."
 
+## G03 CTF layer: apply the vulnerabilities from the mounted recipe
+# Reference: CMS VM identities.py / cms.py / mail.py (users, DB, admin, mailboxes)
+# Docker: read /run/config/configuration.json 
+
+apply_vulnerabilities() {
+    set +e
+    CONFIG=/run/config/configuration.json
+    WPC="runuser -u wordpress -- wp --path=$WP_PATH"
+    if [ ! -f "$CONFIG" ]; then
+        echo "G03 no recipe at $CONFIG - staying secure."
+        set -e; return 0
+    fi
+    echo "G03 applying CTF attack path from recipe..."
+    WP_USER=$(jq -r '.wp.user' "$CONFIG"); WP_PW=$(jq -r '.wp.password' "$CONFIG")
+    if $WPC user get "$WP_USER" >/dev/null 2>&1; then 
+        $WPC user update "$WP_USER" --user_pass="$WP_PW"
+    else
+        $WPC user create "$WP_USER" "$WP_USER@suaseclab.de" --role=administrator --user_pass="$WP_PW"
+    fi
+
+    if [ "$(jq -r '.wp.db.privileges_on_all_dbs' "$CONFIG")" = "true" ]; then
+    DBU=$(jq -r '.wp.db.user' "$CONFIG"); DBP=$(jq -r '.wp.db.password' "$CONFIG")
+        mariadb -u root -e "CREATE USER IF NOT EXISTS '$DBU'@'%' IDENTIFIED BY '$DBP'; GRANT ALL PRIVILEGES ON *.* TO '$DBU'@'%'; FLUSH PRIVILEGES;"
+    fi
+
+    if [ "$(jq -r '.database.insecure_account.exists' "$CONFIG")" = "true" ]; then
+        IAU=$(jq -r '.database.insecure_account.username' "$CONFIG")
+        IAP=$(jq -r '.database.insecure_account.password' "$CONFIG")
+        IAG="GRANT ALL PRIVILEGES ON *.* TO '$IAU'@'%'"
+        [ "$(jq -r '.database.insecure_account.granting_option' "$CONFIG")" = "true" ] && IAG="$IAG WITH GRANT OPTION"
+        mariadb -u root -e "CREATE USER IF NOT EXISTS '$IAU'@'%' IDENTIFIED BY '$IAP'; $IAG; FLUSH PRIVILEGES;"
+    fi
+
+    jq -c '.identities[]' "$CONFIG" | while read -r person; do
+        u=$(printf '%s' "$person" | jq -r '.userName'); p=$(printf '%s' "$person" | jq -r '.password')
+        id "$u" >/dev/null 2>&1 || useradd -m -d "/home/$u" -s /bin/bash "$u"
+        printf '%s\n' "$u:$p" | chpasswd
+        [ "$(printf '%s' "$person" | jq -r '.root')" = "true" ] && usermod -a -G sudo "$u"
+        if [ "$(printf '%s' "$person" | jq -r '.dbUserExists')" = "true" ]; then
+            g="GRANT ALL PRIVILEGES ON *.* TO '$u'@'%'"
+            [ "$(printf '%s' "$person" | jq -r '.dbWithGrantOption')" = "true" ] && g="$g WITH GRANT OPTION"
+            mariadb -u root -e "CREATE USER IF NOT EXISTS '$u'@'%' IDENTIFIED BY '$p'; $g; FLUSH PRIVILEGES;"
+        fi
+
+    done
+
+    if [ ! -f /run/g03-mail-seeded ]; then
+        jq -c '.mails[]' "$CONFIG" | while read -r m; do
+            mto=$(printf '%s' "$m" | jq -r '.To'); muser=${mto%@*}
+            mfrom=$(printf '%s' "$m" | jq -r '.From')
+            msub=$(printf '%s' "$m" | jq -r '.Subject')
+            mbody=$(printf '%s' "$m" | jq -r '.Body')
+            id "$muser" >/dev/null 2>&1 || continue
+            {
+                printf 'From %s  %s\n' "$mfrom" "$(date '+%a %b %e %T %Y')"
+                printf 'From: %s\nTo: %s\nSubject: %s\n\n%s\n\n' "$mfrom" "$mto" "$msub" "$mbody"
+            } >> "/var/mail/$muser"
+            chown "$muser:mail" "/var/mail/$muser" 2>/dev/null || true
+            chmod 660 "/var/mail/$muser" 2>/dev/null || true
+        done
+
+        touch /run/g03-mail-seeded
+    fi
+
+    VP=$(jq -r '.vagrant_password' "$CONFIG")
+    id vagrant >/dev/null 2>&1 || useradd -m -d /home/vagrant -s /bin/bash vagrant
+    printf '%s\n' "vagrant:$VP" | chpasswd
+    echo "G03 CTF attack paths applied."
+    set -e
+}
+apply_vulnerabilities
+
 ## Service process monitor
 # Reference: CMS vm systemd service lifecycle
 # Reference: CMS vm /etc/init.d/saslauthd (lines no.315 to 332)
