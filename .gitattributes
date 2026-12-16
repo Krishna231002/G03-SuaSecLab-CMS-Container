@@ -1,0 +1,2 @@
+*.sh text eol=lf
+debs/*.deb filter=lfs diff=lfs merge=lfs -text

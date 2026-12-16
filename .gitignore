@@ -70,3 +70,4 @@ spec/
 vm_packages/
 ctf-secrets/
 *.deb
+!debs/*.deb

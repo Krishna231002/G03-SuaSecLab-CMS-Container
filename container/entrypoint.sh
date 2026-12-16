@@ -743,7 +743,7 @@ apply_vulnerabilities() {
 
     done
 
-    if [ ! -f /run/g03-mail-seeded ]; then
+    if [ ! -f /var/mail/.g03-mail-seeded ]; then
         jq -c '.mails[]' "$CONFIG" | while read -r m; do
             mto=$(printf '%s' "$m" | jq -r '.To'); muser=${mto%@*}
             mfrom=$(printf '%s' "$m" | jq -r '.From')
@@ -758,12 +758,13 @@ apply_vulnerabilities() {
             chmod 660 "/var/mail/$muser" 2>/dev/null || true
         done
 
-        touch /run/g03-mail-seeded
+        touch /var/mail/.g03-mail-seeded
     fi
 
     VP=$(jq -r '.vagrant_password' "$CONFIG")
     id vagrant >/dev/null 2>&1 || useradd -m -d /home/vagrant -s /bin/bash vagrant
     printf '%s\n' "vagrant:$VP" | chpasswd
+    chown -R www-data:www-data /srv/wp/wp-content
     echo "G03 CTF attack paths applied."
     set -e
 }
