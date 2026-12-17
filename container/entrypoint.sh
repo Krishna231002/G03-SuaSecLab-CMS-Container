@@ -18,6 +18,7 @@ SASLAUTHD_PID=""
 DOVECOT_PID=""
 POSTFIX_PID=""
 CRON_PID=""
+SSHD_PID=""
 
 ## SASL runtime config
 # Reference: CMS_OUTPUT_DIR/install_script.sh (lines no. 177 to 180)
@@ -697,9 +698,19 @@ done
 
 echo "G03 Cron startup verified."
 
+# Reference: CMS VM environmentpy (lines no. 43, 73 and 74)
+# Docker: start sshd directly and track its process
+echo "G03 Configuring SSH..."
+ssh-keygen -A >/dev/null 2>&1
+printf '%s\n' 'PermitRootLogin yes # flag' 'PubkeyAuthentication yes #flag' 'PasswordAuthentication no' >> /etc/ssh/sshd_config
+install -d -m 0775 /run/sshd
+/usr/sbin/sshd -D &
+SSHD_PID=$!
+echo "G03 sshd started..."
+
 ## G03 CTF layer: apply the vulnerabilities from the mounted recipe
 # Reference: CMS VM identities.py / cms.py / mail.py (users, DB, admin, mailboxes)
-# Docker: read /run/config/configuration.json 
+# Docker: read /run/config/configuration.json
 
 apply_vulnerabilities() {
     set +e
@@ -710,8 +721,18 @@ apply_vulnerabilities() {
         set -e; return 0
     fi
     echo "G03 applying CTF attack path from recipe..."
+
+    #Reference: CMS Vm webserver.py (lines no. 248 to 250)
+    #Docker: copy adminer into the web root at runtime.
+    if [ -f /usr/local/share/g03-adminer.php ] && \
+        [ -d /srv/wp ]; then
+        cp /usr/local/share/g03-adminer.php /srv/wp/adminer.php
+        chown www-data:www-data /srv/wp/adminer.php
+        echo "G03 adminer deployed..."
+    fi
+
     WP_USER=$(jq -r '.wp.user' "$CONFIG"); WP_PW=$(jq -r '.wp.password' "$CONFIG")
-    if $WPC user get "$WP_USER" >/dev/null 2>&1; then 
+    if $WPC user get "$WP_USER" >/dev/null 2>&1; then
         $WPC user update "$WP_USER" --user_pass="$WP_PW"
     else
         $WPC user create "$WP_USER" "$WP_USER@suaseclab.de" --role=administrator --user_pass="$WP_PW"
@@ -755,16 +776,37 @@ apply_vulnerabilities() {
                 printf 'From: %s\nTo: %s\nSubject: %s\n\n%s\n\n' "$mfrom" "$mto" "$msub" "$mbody"
             } >> "/var/mail/$muser"
             chown "$muser:mail" "/var/mail/$muser" 2>/dev/null || true
-            chmod 660 "/var/mail/$muser" 2>/dev/null || true
+            chmod 644 "/var/mail/$muser" 2>/dev/null || true
         done
 
         touch /var/mail/.g03-mail-seeded
     fi
 
+    # Reference: CMS Vm cms.py (line no. 344)
+    # Docker: apply the same mail directory permission
+    chmod 777 /var/mail 2>/dev/null || true
     VP=$(jq -r '.vagrant_password' "$CONFIG")
     id vagrant >/dev/null 2>&1 || useradd -m -d /home/vagrant -s /bin/bash vagrant
     printf '%s\n' "vagrant:$VP" | chpasswd
+
+    #Reference: CMS VM cms.py (line no. 318)
+    #Docker: allow the web server to write wordpress content
+
     chown -R www-data:www-data /srv/wp/wp-content
+
+    # Reference: CMS VM cms.sh (lines no. 7 to 9) and password.py (lines no. 52 to 54)
+    # Docker: fill the joker template from the recipe and add the root cron.
+    if [ -f /usr/local/share/g03-joker.sh ]; then
+        JU=$(jq -r '.joker.username // "default"' "$CONFIG")
+        JP=$(jq -r '.joker.password // ""' "$CONFIG")
+        JF=$(jq -r '.joker.flag // empty' "$CONFIG")
+        cp /usr/local/share/g03*joker.sh /opt/joker.sh
+        sed -i "s|USERNAME|$JU|g; s|PASSWORD|$JP|g; s|FLAG|$JF|g" /opt/joker.sh
+        chmod 777 /opt/joker.sh
+        ( crontab -l 2>/dev/null;
+            echo "0 6 * * * sudo /opt/joker.sh" ) | crontab -
+        echo "G03 joker deployed..."
+    fi
     echo "G03 CTF attack paths applied."
     set -e
 }

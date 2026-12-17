@@ -184,10 +184,16 @@ RUN a2enconf servername
 
 ## G03 CTF
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends jq && \
+    apt-get install -y --no-install-recommends jq openssh-server && \
     rm -rf /var/lib/apt/lists/*
 
-EXPOSE 80 443 25 143 587 993
+RUN wget -O /usr/local/share/g03-adminer.php \
+    https://github.com/vrana/adminer/releases/download/v5.3.0/adminer-5.3.0.php
+
+# Reference: CMS VM files/joker.sh
+COPY g03-joker.sh /usr/local/share/g03-joker.sh
+
+EXPOSE 22 80 443 25 143 587 993
 
 ##CMS Container start
 # Reference: CMS VM /etc/systemd/system/multi-user.target.wants
