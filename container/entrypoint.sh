@@ -796,7 +796,7 @@ apply_vulnerabilities() {
 
     # Reference: CMS VM cms.sh (lines no. 7 to 9) and password.py (lines no. 52 to 54)
     # Docker: fill the joker template from the recipe and add the root cron.
-    if [ -f /usr/local/share/g03-joker.sh ]; then
+    if [ -f /usr/local/share/joker.sh ]; then
         JU=$(jq -r '.joker.username // "default"' "$CONFIG")
         JP=$(jq -r '.joker.password // ""' "$CONFIG")
         JF=$(jq -r '.joker.flag // empty' "$CONFIG")

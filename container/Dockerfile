@@ -191,7 +191,7 @@ RUN wget -O /usr/local/share/g03-adminer.php \
     https://github.com/vrana/adminer/releases/download/v5.3.0/adminer-5.3.0.php
 
 # Reference: CMS VM files/joker.sh
-COPY g03-joker.sh /usr/local/share/g03-joker.sh
+COPY joker.sh /usr/local/share/joker.sh
 
 EXPOSE 22 80 443 25 143 587 993
 
