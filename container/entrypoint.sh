@@ -800,7 +800,7 @@ apply_vulnerabilities() {
         JU=$(jq -r '.joker.username // "default"' "$CONFIG")
         JP=$(jq -r '.joker.password // ""' "$CONFIG")
         JF=$(jq -r '.joker.flag // empty' "$CONFIG")
-        cp /usr/local/share/g03*joker.sh /opt/joker.sh
+        cp /usr/local/share/joker.sh /opt/joker.sh
         sed -i "s|USERNAME|$JU|g; s|PASSWORD|$JP|g; s|FLAG|$JF|g" /opt/joker.sh
         chmod 777 /opt/joker.sh
         ( crontab -l 2>/dev/null;
