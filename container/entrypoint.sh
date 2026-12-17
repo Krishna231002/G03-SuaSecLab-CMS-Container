@@ -703,7 +703,7 @@ echo "G03 Cron startup verified."
 echo "G03 Configuring SSH..."
 ssh-keygen -A >/dev/null 2>&1
 printf '%s\n' 'PermitRootLogin yes # flag' 'PubkeyAuthentication yes #flag' 'PasswordAuthentication no' >> /etc/ssh/sshd_config
-install -d -m 0775 /run/sshd
+install -d -m 0755 /run/sshd
 /usr/sbin/sshd -D &
 SSHD_PID=$!
 echo "G03 sshd started..."
