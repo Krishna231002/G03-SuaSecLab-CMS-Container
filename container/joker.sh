@@ -8,4 +8,4 @@ if [[ $(date +"%d.%m") == "11.09" ]]; then
 else
     echo "Today is not your day..."
 fi
-#flag:FlAG
+#flag:FLAG
